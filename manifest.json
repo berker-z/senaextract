@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "ASC Case Exporter",
+  "version": "0.1.0",
+  "description": "Read the visible ASC case form and export JSON. Trigger the native attachment download on request.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "ASC Case Exporter",
+    "default_popup": "popup.html"
+  },
+  "background": {"service_worker": "background.js"},
+  "commands": {
+    "download-attachments": {
+      "suggested_key": {"default": "Alt+Shift+Y"},
+      "description": "Trigger the open ServiceNow Download All menu item"
+    }
+  }
+}
