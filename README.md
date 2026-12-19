@@ -1,29 +1,42 @@
-# ASC Case Exporter v0.1.0
+# SenaExport
 
-A small, local-only Chrome Manifest V3 prototype. Use only on company-approved devices and with approved case data. No API, external network calls, credentials, persistence, or automatic upload. The extension uses temporary active-tab access and requires an explicit action.
+A local Chrome extension for exporting a ServiceNow customer service case and its attachments into a single investigation ZIP.
 
-## Installation
-1. Extract the distribution archive to a directory.
-2. In Chrome, open `chrome://extensions`.
-3. If permitted, enable Developer mode and select Load unpacked.
-4. Select the directory containing `manifest.json`. Pin the extension, if desired.
-5. If company policy blocks installation, use the approved IT deployment route instead.
+## Install
 
-## Export a case
-Open one case's Details form, click the extension icon, and select **Read case fields**. Review the preview and select **Save case JSON** or **Copy JSON**.
-The optional checkbox includes the named contact and assignee/resolver/closer fields; default is off. Free-text case fields can still contain personal information.
+1. Download the repository archive and extract it.
+2. Open `chrome://extensions`, enable Developer mode if permitted, and select **Load unpacked**.
+3. Choose the extracted directory that contains `manifest.json`. Remove or disable any older exporter to avoid conflicting actions.
+4. Pin SenaExport.
 
-It reads the live values of whitelisted visible fields within open shadow roots. It does not capture all possible custom fields, unnamed dropdowns, or controls that are not rendered. If duplicate visible case controls are detected, it refuses to export. Fields are left in their original form (dates, identifiers, leading zeros, blank values), including unsaved changes to the UI.
+## Use
 
-## Attachments
-Open the ServiceNow Attachments panel, select all if necessary, and open the menu. Click ServiceNow's native Download action or press `Alt+Shift+Y` while its Download All item is visible (check `chrome://extensions/shortcuts` if the shortcut is unassigned). The popup also has a trigger button, but opening the popup may cause the ServiceNow menu to close. When no single visible verified Download All menu item is found, nothing is clicked. A REQ badge means the click was dispatched, not that a ZIP was successfully downloaded. Check Chrome Downloads.
+Open a single case's Details form and click the extension icon. On first use, Chrome asks for access to your **Downloads** folder; select the actual Chrome download destination and allow read/write access. The extension returns to the case and attempts the export. Chrome may request folder access again in subsequent sessions.
 
-ServiceNow produces a **separate ZIP**. Extract it locally and submit the case JSON and supported individual attachments to the company's approved Rovo environment. No automatic ZIP unpacking or Rovo submission is implemented. Images may require a company-approved OCR workflow if the Rovo deployment cannot read them.
+The toolbar action reads the current visible case fields and tries to open the Attachments panel and its native Download All menu. If the menu cannot be identified uniquely, open the native Download All menu without clicking Download, then click the extension again. Deselect any selectively chosen attachments first so Download All is available. If there are no attachments, the extension can produce a bundle when the panel explicitly indicates this.
 
-## Scope and testing
-The prototype assumes `https://amadeus.service-now.com/.../record/sn_customerservice_case/...` and the observed UI field names and `#download_all[role="menuitem"]` selector. It has not been tested against the actual internal workspace. Validate it using a synthetic case first; actual field names and menu behavior may vary. Activity history, unsent comment drafts, attachment metadata/content in JSON, and unrecognized form fields are intentionally omitted.
+The output in Downloads is a single `<case>-investigation-<timestamp>-<id>.zip` with:
 
-No changes are made to the case, no delete or send actions are invoked. The only ServiceNow action is a verified native download menu click.
+- `case.json`, containing the captured case fields
+- `investigation.md`, a generic, sanitized investigation prompt (replace locally with your own approved prompt if desired)
+- The original attachments from the native ZIP, preserving their original compressed bytes and names
 
-## Developer check
-From the extracted directory, run `node tests/case.test.cjs` to exercise the extractor and download safeguards against a simulated DOM. This is a unit test, not a real Chrome or ServiceNow integration test.
+Badge: **…** working, **ZIP** saved, **ERR** error, **SET** folder authorization needed. Hover over the icon for status. Options page also displays the last status.
+
+## Implementation
+
+The extension requests activeTab/scripting, downloads (to associate and rename a single native ZIP), storage (ephemeral job state) and alarms (timeout). It makes no external requests, performs no authentication, and does not upload or update case records. It uses a user-authorized Downloads directory handle stored in IndexedDB. This one-time folder grant is required for local repackaging; the extension never enumerates unrelated Downloads files.
+
+A native archive is matched by a current job, expected instance origin, case record ID, ZIP filename/type and timing; its final filename must be the unique temporary filename the extension suggested. That temporary ZIP is removed only after the combined output is written and its size verified. On errors, native files are retained. No case data is stored persistently by the extension itself, apart from the explicitly exported file. Browser download history can retain the temporary filename.
+
+Uses standard customer service form names and generic custom field conventions. Includes contact and assignee fields without a separate option. Captures open shadow roots, omits unnamed controls and activity history, and accurately labels missing fields and UI snapshot limitations. Does not use the attachment API or scrape credentials.
+
+## Known limitations
+
+This version is a prototype. It was not tested against a live workspace or the managed Chrome device. Native Download All and v1 form extraction were previously tested by the user; automatic attachment-panel discovery, download event matching, folder permission persistence and one-click bundling require live validation. If the organizational browser blocks Downloads folder access, the single-click feature cannot work as designed without an approved alternative. Chrome's Ask where to save each file option should be off. The native ZIP must identify the current case in its filename or request/referrer, and an explicit Download All action must be available. ZIP32 only, 256 MB input limit. Duplicate or unsafe filenames cause a safe failure. No raw customer records, company-specific prompts, or hostnames are included in this public repository.
+
+Use only with authorization to install the extension and handle the relevant case data. Extract the completed ZIP and provide its individual files to your approved investigation tool; the ZIP itself need not be uploaded.
+
+## Test
+
+`node tests/test.cjs` runs dependency-free synthetic checks for case extraction, download matching and ZIP construction.
