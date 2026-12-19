@@ -25,7 +25,7 @@ async function failure(tabId, message) {
 }
 async function getGrantedFolder() {
   const handle=await getFolder();
-  if (!handle || typeof handle.queryPermission !== "function" ||
+  if (!handle || handle.name !== "SenaExport" || typeof handle.queryPermission !== "function" ||
       await handle.queryPermission({mode:"readwrite"})!=="granted") return null;
   return handle;
 }
@@ -43,9 +43,9 @@ async function start(tabId, allowSetup=true) {
   try {
     const handle=await getGrantedFolder();
     if (!handle) {
-      if (!allowSetup) throw new Error("Downloads permission not granted.");
+      if (!allowSetup) throw new Error("SenaExport folder permission not granted.");
       await chrome.storage.session.set({resumeTab:tabId});
-      await status(tabId,"SET","Choose your Downloads folder on the setup page.");
+      await status(tabId,"SET","Choose Downloads/SenaExport on the setup page.");
       await chrome.tabs.create({url:chrome.runtime.getURL("setup.html")});
       return;
     }
@@ -71,7 +71,7 @@ async function start(tabId, allowSetup=true) {
 }
 
 // Match native ZIP download and suggest an exclusive temporary filename in
-// the default Downloads folder. Do not modify unrelated downloads.
+// the SenaExport subfolder of the default Downloads folder. Do not modify unrelated downloads.
 chrome.downloads.onDeterminingFilename.addListener((item,suggest)=>{
   queue(async()=>{
     let suggestion;
@@ -82,7 +82,7 @@ chrome.downloads.onDeterminingFilename.addListener((item,suggest)=>{
         current.expires=Date.now()+20*60*1000;
         await put(current);
         await chrome.alarms.create(TIMER,{when:current.expires});
-        suggestion={filename:current.tempName,conflictAction:"uniquify"};
+        suggestion={filename:"SenaExport/"+current.tempName,conflictAction:"uniquify"};
         await status(current.tabId,"…","Receiving the case attachment ZIP…");
       }
     } catch(error){ /* leave the native download untouched */ }
@@ -100,10 +100,11 @@ chrome.downloads.onChanged.addListener(delta=>{
       if(delta.state.current==="interrupted")throw new Error("Native attachment download was interrupted.");
       const [item]=await chrome.downloads.search({id:delta.id});
       if(!item || item.state!=="complete" || item.danger && item.danger!=="safe")throw new Error("Download did not complete safely.");
-      const basename=(item.filename||"").split(/[\\/]/).pop();
-      if(basename!==current.tempName)throw new Error("Chrome changed the expected temporary filename. Native ZIP has been left untouched.");
+      const segments=(item.filename||"").split(/[\\/]/);
+      const basename=segments.pop();
+      if(basename!==current.tempName || segments.pop()!=="SenaExport")throw new Error("Chrome changed the expected temporary filename. Native ZIP has been left untouched.");
       const handle=await getGrantedFolder();
-      if(!handle)throw new Error("Downloads folder permission has expired. Native ZIP retained.");
+      if(!handle)throw new Error("SenaExport folder permission has expired. Native ZIP retained.");
       const fh=await handle.getFileHandle(current.tempName);
       const file=await fh.getFile();
       if(file.size!==item.fileSize && item.fileSize>=0)throw new Error("Native ZIP size mismatch. File retained.");
@@ -141,13 +142,13 @@ async function writeBundle(current,handle,file){
     }catch{cleanup=" Temporary ZIP retained (cleanup unavailable).";}
   }
   await clear();
-  await status(current.tabId,"ZIP","Saved "+name+" to Downloads."+cleanup,"#166534");
+  await status(current.tabId,"ZIP","Saved "+name+" to Downloads/SenaExport."+cleanup,"#166534");
 }
 chrome.alarms.onAlarm.addListener(alarm=>{
   if(alarm.name!==TIMER)return;
   queue(async()=>{
     const current=await job();
-    if(current&&Date.now()>=current.expires)await failure(current.tabId,"Timed out waiting for a verified attachment ZIP. Check Downloads; nothing was deleted.");
+    if(current&&Date.now()>=current.expires)await failure(current.tabId,"Timed out waiting for a verified attachment ZIP. Check Downloads/SenaExport; nothing was deleted.");
   });
 });
 chrome.action.onClicked.addListener(tab=>{

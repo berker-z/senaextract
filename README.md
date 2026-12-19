@@ -11,11 +11,11 @@ A local Chrome extension for exporting a ServiceNow customer service case and it
 
 ## Use
 
-Open a single case's Details form and click the extension icon. On first use, Chrome asks for access to your **Downloads** folder; select the actual Chrome download destination and allow read/write access. The extension returns to the case and attempts the export. Chrome may request folder access again in subsequent sessions.
+Open a single case's Details form and click the extension icon. On first use, Chrome blocks access to the Downloads root. Create a folder named **SenaExport** inside the actual Chrome Downloads directory and select that subfolder, allowing read/write access. Only matching native attachment ZIPs are redirected automatically to this subfolder. The extension returns to the case and attempts the export. Chrome may request folder access again in subsequent sessions.
 
 The toolbar action reads the current visible case fields and tries to open the Attachments panel and its native Download All menu. If the menu cannot be identified uniquely, open the native Download All menu without clicking Download, then click the extension again. Deselect any selectively chosen attachments first so Download All is available. If there are no attachments, the extension can produce a bundle when the panel explicitly indicates this.
 
-The output in Downloads is a single `<case>-investigation-<timestamp>-<id>.zip` with:
+The output in Downloads/SenaExport is a single `<case>-investigation-<timestamp>-<id>.zip` with:
 
 - `case.json`, containing the captured case fields
 - `investigation.md`, a generic, sanitized investigation prompt (replace locally with your own approved prompt if desired)
@@ -25,15 +25,15 @@ Badge: **…** working, **ZIP** saved, **ERR** error, **SET** folder authorizati
 
 ## Implementation
 
-The extension requests activeTab/scripting, downloads (to associate and rename a single native ZIP), storage (ephemeral job state) and alarms (timeout). It makes no external requests, performs no authentication, and does not upload or update case records. It uses a user-authorized Downloads directory handle stored in IndexedDB. This one-time folder grant is required for local repackaging; the extension never enumerates unrelated Downloads files.
+The extension requests activeTab/scripting, downloads (to associate and rename a single native ZIP), storage (ephemeral job state) and alarms (timeout). It makes no external requests, performs no authentication, and does not upload or update case records. It uses a user-authorized Downloads/SenaExport directory handle stored in IndexedDB. This one-time folder grant is required for local repackaging; the extension never enumerates unrelated Downloads files.
 
-A native archive is matched by a current job, expected instance origin, case record ID, ZIP filename/type and timing; its final filename must be the unique temporary filename the extension suggested. That temporary ZIP is removed only after the combined output is written and its size verified. On errors, native files are retained. No case data is stored persistently by the extension itself, apart from the explicitly exported file. Browser download history can retain the temporary filename.
+A native archive is matched by a current job, expected instance origin, case record ID, ZIP filename/type and timing; its final filename must be the unique temporary filename under Downloads/SenaExport that the extension suggested. That temporary ZIP is removed only after the combined output is written and its size verified. On errors, native files are retained. No case data is stored persistently by the extension itself, apart from the explicitly exported file. Browser download history can retain the temporary filename.
 
 Uses standard customer service form names and generic custom field conventions. Includes contact and assignee fields without a separate option. Captures open shadow roots, omits unnamed controls and activity history, and accurately labels missing fields and UI snapshot limitations. Does not use the attachment API or scrape credentials.
 
 ## Known limitations
 
-This version is a prototype. It was not tested against a live workspace or the managed Chrome device. Native Download All and v1 form extraction were previously tested by the user; automatic attachment-panel discovery, download event matching, folder permission persistence and one-click bundling require live validation. If the organizational browser blocks Downloads folder access, the single-click feature cannot work as designed without an approved alternative. Chrome's Ask where to save each file option should be off. The native ZIP must identify the current case in its filename or request/referrer, and an explicit Download All action must be available. ZIP32 only, 256 MB input limit. Duplicate or unsafe filenames cause a safe failure. No raw customer records, company-specific prompts, or hostnames are included in this public repository.
+This version is a prototype. It was not tested against a live workspace or the managed Chrome device. Native Download All and v1 form extraction were previously tested by the user; automatic attachment-panel discovery, download event matching, folder permission persistence and one-click bundling require live validation. If the organizational browser blocks SenaExport subfolder access, the single-click feature cannot work as designed without an approved alternative. Chrome's Ask where to save each file option should be off. The native ZIP must identify the current case in its filename or request/referrer, and an explicit Download All action must be available. ZIP32 only, 256 MB input limit. Duplicate or unsafe filenames cause a safe failure. No raw customer records, company-specific prompts, or hostnames are included in this public repository.
 
 Use only with authorization to install the extension and handle the relevant case data. Extract the completed ZIP and provide its individual files to your approved investigation tool; the ZIP itself need not be uploaded.
 
