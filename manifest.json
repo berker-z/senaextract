@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SenaExport",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "One-click local investigation bundle from an open customer service case.",
   "permissions": ["activeTab", "scripting", "downloads", "storage", "alarms"],
   "action": {"default_title": "Export investigation bundle"},

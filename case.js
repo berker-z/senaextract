@@ -150,23 +150,7 @@ async function runCaseAction(action, expectedCaseId, expectedNumber) {
   if (!("short_description" in fields) || !("description" in fields)) {
     return {ok: false, message: "Case title or description field is missing. Open the case Details form first."};
   }
-  const missing = fieldNames.filter(name => !(name in fields));
-  const warnings = [
-    "Snapshot of visible UI values only; unsaved edits may be included.",
-    "Activity history, unsent comment editor and unnamed form fields are not included.",
-    "Timestamps are preserved exactly as displayed; timezone is not inferred.",
-    "Attachments are packaged separately in the same bundle when the native ZIP is available."
-  ];
-  if (missing.length) warnings.push("Whitelisted fields not found: " + missing.join(", "));
-  const data = {
-    schema_version: 1,
-    source: "ServiceNow customer service case form",
-    case_number: fields.number,
-    captured_at: new Date().toISOString(),
-    fields,
-    extraction_warnings: warnings
-  };
   const match = path.match(/\/record\/sn_customerservice_case\/([0-9a-f]{32})(?:\/|$)/i);
   if (!match) return {ok:false,message:"Cannot find a valid case record ID in the active page."};
-  return {ok: true, data, origin: location.origin, caseId: match[1].toLowerCase(), count: Object.keys(fields).length};
+  return {ok: true, data: fields, origin: location.origin, caseId: match[1].toLowerCase(), count: Object.keys(fields).length};
 }

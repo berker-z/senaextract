@@ -1,4 +1,6 @@
-importScripts("case.js", "folder.js", "zip.js", "matching.js");
+importScripts("case.js", "folder.js", "zip.js", "matching.js", "prompt.js");
+// Keep the locally saved prompt accessible only to trusted extension pages.
+chrome.storage.local.setAccessLevel?.({accessLevel:"TRUSTED_CONTEXTS"}).catch(()=>{});
 const JOB = "activeExport";
 const TIMER = "senaexport-timeout";
 let serial = Promise.resolve();
@@ -52,23 +54,24 @@ async function start(tabId, allowSetup=true) {
     const scan=await inject(tabId,"scan");
     if(!scan?.ok) throw new Error(scan?.message||"Could not read the visible case form.");
     if(!/^[a-f0-9]{32}$/.test(scan.caseId) || !/^https:\/\/[a-z0-9.-]+\.service-now\.com$/i.test(scan.origin)) throw new Error("Invalid case record ID.");
+    const prompt=await getInvestigationPrompt();
     const nonce=crypto.randomUUID();
-    const safe=String(scan.data.case_number).replace(/[^A-Za-z0-9_-]/g,"_");
+    const safe=String(scan.data.number).replace(/[^A-Za-z0-9_-]/g,"_");
     const timestamp=new Date().toISOString().replace(/[:.]/g,"-");
-    current={tabId,caseId:scan.caseId,origin:scan.origin,caseData:scan.data,nonce,
+    current={tabId,caseId:scan.caseId,origin:scan.origin,caseData:scan.data,prompt,nonce,
       outputName:safe+"-investigation-"+timestamp+"-"+nonce.slice(0,8)+".zip",
       tempName:"senaexport-tmp-"+nonce+".zip",started:Date.now(),expires:Date.now()+60000};
     // Save the case and prompt before touching the attachment UI. Even if
     // attachment discovery, downloading or packaging fails, the base ZIP exists.
-    await saveBundle(current,handle,null,"pending","Attachment discovery has not finished.");
+    await saveBundle(current,handle,null);
     current.baseSaved=true;
     await put(current);
     await chrome.alarms.create(TIMER,{when:current.expires});
     await status(tabId,"…","Case JSON and prompt saved; checking attachments…");
     // Register the pending job before dispatching the native download.
-    const action=await inject(tabId,"download",current.caseId,current.caseData.case_number);
+    const action=await inject(tabId,"download",current.caseId,current.caseData.number);
     if(action?.noAttachments) {
-      await finalize(current,handle,null,"none","The attachment panel explicitly reported no attachments.");
+      await finalize(current,handle,null);
     } else if(!action?.ok || !action.downloadRequested) {
       await finalizePartial(current,action?.message||"Could not verify the attachment panel.");
     }
@@ -119,26 +122,16 @@ chrome.downloads.onChanged.addListener(delta=>{
       if(file.lastModified<current.started-5000)throw new Error("Native ZIP timestamp does not match this export.");
       if(file.size>256*1024*1024)throw new Error("Native ZIP is larger than the 256 MB prototype limit. File retained.");
       await status(current.tabId,"…","Combining JSON, prompt and original attachments…");
-      await finalize(current,handle,file,"included","Native ServiceNow attachment ZIP included.");
+      await finalize(current,handle,file);
     }catch(error){await finalizePartial(current,error.message||"Attachment export failed.");}
   });
 });
 
-async function saveBundle(current,handle,file,state,detail){
-  const response=await fetch(chrome.runtime.getURL("investigation.md"));
-  if(!response.ok) throw new Error("Investigation prompt could not be loaded.");
-  const prompt=await response.text();
+async function saveBundle(current,handle,file){
   const bytes=file?await file.arrayBuffer():null;
-  const data=structuredClone(current.caseData);
-  data.attachment_status=state;
-  data.attachment_source=state==="included"?"Native ServiceNow attachment ZIP":
-    state==="none"?"Panel explicitly reported no attachments":"Not verified";
-  data.attachment_detail=detail;
-  if(state==="unverified"||state==="pending") {
-    data.extraction_warnings=[...(data.extraction_warnings||[]),
-      "Attachments are not confirmed to be included. Do not infer that there were no attachments."];
-  }
-  const zipped=mergeZip(bytes,[["case.json",JSON.stringify(data,null,2)+"\n"],["investigation.md",prompt]]);
+  // Serialize only original field names and values. Operational status
+  // belongs in the extension UI, not in the user's case data.
+  const zipped=mergeZip(bytes,[["case.json",JSON.stringify(current.caseData,null,2)+"\n"],["investigation.md",current.prompt]]);
   const output=await handle.getFileHandle(current.outputName,{create:true});
   const writer=await output.createWritable();
   try{await writer.write(zipped.blob);await writer.close();}
@@ -146,8 +139,8 @@ async function saveBundle(current,handle,file,state,detail){
   const saved=await output.getFile();
   if(saved.size!==zipped.blob.size)throw new Error("Combined ZIP did not verify. Native ZIP retained.");
 }
-async function finalize(current,handle,file,state,detail){
-  await saveBundle(current,handle,file,state,detail);
+async function finalize(current,handle,file){
+  if(file)await saveBundle(current,handle,file);
   let cleanup="";
   if(file) {
     // Delete only the exact temporary archive once the final write succeeds.
@@ -163,17 +156,11 @@ async function finalize(current,handle,file,state,detail){
   try{await status(current.tabId,"ZIP","Saved "+current.outputName+" to Downloads/SenaExport."+cleanup,"#166534");}catch{}
 }
 async function finalizePartial(current,detail){
-  // Keep the case export regardless of attachment failures. Overwrite the
-  // same file to mark the attachments unverified. Never delete a native ZIP.
-  let warning="";
-  try {
-    const handle=await getGrantedFolder();
-    if(!handle)throw new Error("Folder permission unavailable.");
-    await saveBundle(current,handle,null,"unverified",detail);
-  }catch{warning=" Could not update the existing base archive; its attachment status may still say pending.";}
+  // The base case-and-prompt archive was already saved, and is unchanged.
+  // Never delete a native ZIP or rewrite the case on attachment failure.
   await clear();
   await status(current.tabId,"PART","Case JSON and prompt saved: "+current.outputName+
-    ". Attachments not verified: "+detail+warning,"#92400e");
+    ". Attachments not verified: "+detail,"#92400e");
 }
 chrome.alarms.onAlarm.addListener(alarm=>{
   if(alarm.name!==TIMER)return;

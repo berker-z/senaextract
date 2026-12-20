@@ -25,9 +25,9 @@ const ctx=vm.createContext({document,location,getComputedStyle:()=>({visibility:
 for(const file of ["case.js","matching.js","zip.js"])vm.runInContext(read(file),ctx);
 (async()=>{
  let result=await ctx.runCaseAction("scan");
- assert.equal(result.ok,true);assert.equal(result.caseId,id);assert.equal(result.data.fields.description,"Live text");assert.equal(result.data.fields.contact_input,"Example Person");
- assert.equal(result.data.fields.u_example_key,"00042");
- for(const key of ["u_secret_key","comments","dashboardSearch"]) assert.equal(key in result.data.fields,false,key);
+ assert.equal(result.ok,true);assert.equal(result.caseId,id);assert.equal(result.data.description,"Live text");assert.equal(result.data.contact_input,"Example Person");
+ assert.equal(result.data.u_example_key,"00042");
+ for(const key of ["u_secret_key","comments","dashboardSearch"]) assert.equal(key in result.data,false,key);
  assert.equal((await ctx.runCaseAction("download",id,number)).ok,true);assert.equal(downloaded,1);assert.equal(deleted,0);
  download.innerText="Delete All";assert.equal((await ctx.runCaseAction("download",id,number)).ok,false);assert.equal(downloaded,1);
  download.innerText="Download All";assert.equal((await ctx.runCaseAction("download",id,"OTHER")).ok,false);
