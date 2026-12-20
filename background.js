@@ -53,20 +53,28 @@ async function start(tabId, allowSetup=true) {
     if(!scan?.ok) throw new Error(scan?.message||"Could not read the visible case form.");
     if(!/^[a-f0-9]{32}$/.test(scan.caseId) || !/^https:\/\/[a-z0-9.-]+\.service-now\.com$/i.test(scan.origin)) throw new Error("Invalid case record ID.");
     const nonce=crypto.randomUUID();
+    const safe=String(scan.data.case_number).replace(/[^A-Za-z0-9_-]/g,"_");
+    const timestamp=new Date().toISOString().replace(/[:.]/g,"-");
     current={tabId,caseId:scan.caseId,origin:scan.origin,caseData:scan.data,nonce,
+      outputName:safe+"-investigation-"+timestamp+"-"+nonce.slice(0,8)+".zip",
       tempName:"senaexport-tmp-"+nonce+".zip",started:Date.now(),expires:Date.now()+60000};
+    // Save the case and prompt before touching the attachment UI. Even if
+    // attachment discovery, downloading or packaging fails, the base ZIP exists.
+    await saveBundle(current,handle,null,"pending","Attachment discovery has not finished.");
+    current.baseSaved=true;
     await put(current);
     await chrome.alarms.create(TIMER,{when:current.expires});
-    await status(tabId,"…","Exporting case and attachments…");
-    // The pending job is registered BEFORE the native click so the filename
-    // event can associate the download with this case.
+    await status(tabId,"…","Case JSON and prompt saved; checking attachments…");
+    // Register the pending job before dispatching the native download.
     const action=await inject(tabId,"download",current.caseId,current.caseData.case_number);
-    if(!action?.ok) throw new Error(action?.message||"Could not trigger native Download All.");
-    if(action.noAttachments) {
-      await writeBundle(current,handle,null);
+    if(action?.noAttachments) {
+      await finalize(current,handle,null,"none","The attachment panel explicitly reported no attachments.");
+    } else if(!action?.ok || !action.downloadRequested) {
+      await finalizePartial(current,action?.message||"Could not verify the attachment panel.");
     }
   } catch(error) {
-    await failure(tabId,error.message||"Export failed.");
+    if(current?.baseSaved) await finalizePartial(current,error.message||"Attachment check failed.");
+    else await failure(tabId,error.message||"Case export failed.");
   }
 }
 
@@ -111,44 +119,67 @@ chrome.downloads.onChanged.addListener(delta=>{
       if(file.lastModified<current.started-5000)throw new Error("Native ZIP timestamp does not match this export.");
       if(file.size>256*1024*1024)throw new Error("Native ZIP is larger than the 256 MB prototype limit. File retained.");
       await status(current.tabId,"…","Combining JSON, prompt and original attachments…");
-      await writeBundle(current,handle,file);
-    }catch(error){await failure(current.tabId,(error.message||"Attachment export failed.")+" No native attachment file was deleted.");}
+      await finalize(current,handle,file,"included","Native ServiceNow attachment ZIP included.");
+    }catch(error){await finalizePartial(current,error.message||"Attachment export failed.");}
   });
 });
 
-async function writeBundle(current,handle,file){
-  const prompt=await(await fetch(chrome.runtime.getURL("investigation.md"))).text();
+async function saveBundle(current,handle,file,state,detail){
+  const response=await fetch(chrome.runtime.getURL("investigation.md"));
+  if(!response.ok) throw new Error("Investigation prompt could not be loaded.");
+  const prompt=await response.text();
   const bytes=file?await file.arrayBuffer():null;
   const data=structuredClone(current.caseData);
-  data.attachment_source=file?"Native ServiceNow attachment ZIP":"Panel explicitly reported no attachments";
+  data.attachment_status=state;
+  data.attachment_source=state==="included"?"Native ServiceNow attachment ZIP":
+    state==="none"?"Panel explicitly reported no attachments":"Not verified";
+  data.attachment_detail=detail;
+  if(state==="unverified"||state==="pending") {
+    data.extraction_warnings=[...(data.extraction_warnings||[]),
+      "Attachments are not confirmed to be included. Do not infer that there were no attachments."];
+  }
   const zipped=mergeZip(bytes,[["case.json",JSON.stringify(data,null,2)+"\n"],["investigation.md",prompt]]);
-  const safe=data.case_number.replace(/[^A-Za-z0-9_-]/g,"_");
-  const timestamp=new Date().toISOString().replace(/[:.]/g,"-");
-  const name=safe+"-investigation-"+timestamp+"-"+current.nonce.slice(0,8)+".zip";
-  const output=await handle.getFileHandle(name,{create:true});
+  const output=await handle.getFileHandle(current.outputName,{create:true});
   const writer=await output.createWritable();
   try{await writer.write(zipped.blob);await writer.close();}
   catch(error){try{await writer.abort();}catch{}throw error;}
   const saved=await output.getFile();
   if(saved.size!==zipped.blob.size)throw new Error("Combined ZIP did not verify. Native ZIP retained.");
+}
+async function finalize(current,handle,file,state,detail){
+  await saveBundle(current,handle,file,state,detail);
   let cleanup="";
   if(file) {
-    // Delete ONLY the exact extension-named temporary archive after successful
-    // write and size verification. Never delete arbitrary existing downloads.
+    // Delete only the exact temporary archive once the final write succeeds.
     try{
       const check=await(await handle.getFileHandle(current.tempName)).getFile();
       if(check.size===file.size && check.lastModified===file.lastModified)await handle.removeEntry(current.tempName);
       else cleanup=" Temporary ZIP retained (file changed).";
     }catch{cleanup=" Temporary ZIP retained (cleanup unavailable).";}
   }
+  // After the complete file is committed, bookkeeping must not trigger a
+  // fallback that replaces the finished bundle with a partial one.
+  try{await clear();}catch{}
+  try{await status(current.tabId,"ZIP","Saved "+current.outputName+" to Downloads/SenaExport."+cleanup,"#166534");}catch{}
+}
+async function finalizePartial(current,detail){
+  // Keep the case export regardless of attachment failures. Overwrite the
+  // same file to mark the attachments unverified. Never delete a native ZIP.
+  let warning="";
+  try {
+    const handle=await getGrantedFolder();
+    if(!handle)throw new Error("Folder permission unavailable.");
+    await saveBundle(current,handle,null,"unverified",detail);
+  }catch{warning=" Could not update the existing base archive; its attachment status may still say pending.";}
   await clear();
-  await status(current.tabId,"ZIP","Saved "+name+" to Downloads/SenaExport."+cleanup,"#166534");
+  await status(current.tabId,"PART","Case JSON and prompt saved: "+current.outputName+
+    ". Attachments not verified: "+detail+warning,"#92400e");
 }
 chrome.alarms.onAlarm.addListener(alarm=>{
   if(alarm.name!==TIMER)return;
   queue(async()=>{
     const current=await job();
-    if(current&&Date.now()>=current.expires)await failure(current.tabId,"Timed out waiting for a verified attachment ZIP. Check Downloads/SenaExport; nothing was deleted.");
+    if(current&&Date.now()>=current.expires)await finalizePartial(current,"Timed out waiting for a verified attachment ZIP. Any native downloads were retained.");
   });
 });
 chrome.action.onClicked.addListener(tab=>{
